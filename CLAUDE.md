@@ -55,6 +55,11 @@ flutter build apk --release
 (cd android && ./gradlew :app:testDebugUnitTest)
 ```
 
+CI pins Flutter (`flutter-version` in the workflow, currently 3.47.9); local
+checks should use the same version, or analyzer differences can fail CI.
+Flutter 3.50 deprecates `package:flutter/material.dart` in favor of the
+`material_ui` package; upgrading means migrating imports.
+
 In cloud sessions the environment's setup script installs Flutter to
 `/opt/flutter` and the Android SDK to `/opt/android-sdk` (not on PATH: use
 `/opt/flutter/bin/flutter`). If they're missing, the classifier can still be

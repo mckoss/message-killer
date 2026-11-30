@@ -289,6 +289,13 @@ class FakeNativeApi implements NativeApi {
   @override
   Future<List<MonthStops>> monthlyStops() async => stopMonths;
 
+  @override
+  Future<void> openUrl(String url) async => calls.add('openUrl $url');
+
+  @override
+  Future<void> composeSms(String to, String body) async =>
+      calls.add('composeSms $to');
+
   /// JSON as the native side saves it.
   String? scanDebugJson;
 

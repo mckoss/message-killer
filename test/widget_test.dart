@@ -795,9 +795,12 @@ void main() {
       [for (final s in api.sentStops) '${s.address}:${s.keyword}'],
       ['+12065550101:STOP'],
     );
+    // The text that prompted the reply is kept as evidence.
+    expect(api.sentStops.single.originalBody, contains('actblue'));
+    expect(api.sentStops.single.originalTime, isNotNull);
   });
 
-  testWidgets('STOP replies page highlights senders that kept texting', (
+  testWidgets('STOP replies page: evidence record and where to report', (
     tester,
   ) async {
     final api = FakeNativeApi()
@@ -808,7 +811,12 @@ void main() {
           keyword: 'STOP',
           sentAt: DateTime(2026, 9, 1),
           status: 'sent',
-          violations: 2,
+          statusAt: DateTime(2026, 9, 1, 0, 1),
+          originalBody: 'Chip in \$5 today! Stop2End',
+          originalTime: DateTime(2026, 8, 31),
+          graceEndsAt: DateTime(2026, 9, 17),
+          violations: 1,
+          earlyTexts: 1,
           lastViolation: DateTime(2026, 9, 20),
         ),
         StopRequest(
@@ -821,7 +829,10 @@ void main() {
         ),
       ]
       ..violations = {
-        '2065550101': [StopViolation(DateTime(2026, 9, 20), 'Chip in now!')],
+        '2065550101': [
+          StopViolation(DateTime(2026, 9, 20), 'Chip in now!'),
+          StopViolation(DateTime(2026, 9, 5), 'Last chance!'),
+        ],
       };
     await tester.pumpWidget(MessageKillerApp(api: api));
     await tester.pumpAndSettle();
@@ -836,10 +847,29 @@ void main() {
       findsOneWidget,
     );
     expect(find.textContaining('1 sender kept texting'), findsOneWidget);
-    expect(find.textContaining('texted 2 times since'), findsOneWidget);
+    expect(find.textContaining('1 text after the window'), findsOneWidget);
 
     await tester.tap(find.text('+12065550101'));
     await tester.pumpAndSettle();
-    expect(find.text('Chip in now!'), findsOneWidget);
+    // Their text, your reply, then texts within and after the window.
+    expect(find.text('Chip in \$5 today! Stop2End'), findsOneWidget);
+    expect(find.textContaining('You replied "STOP"'), findsOneWidget);
+    expect(
+      find.textContaining('confirmed by the phone network'),
+      findsOneWidget,
+    );
+    expect(find.textContaining(' · violation'), findsOneWidget);
+    expect(find.textContaining(' · within the window'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Copy the record'));
+    await tester.pump();
+    expect(find.text('Record copied'), findsOneWidget);
+
+    await scrollTo(tester, find.text('Forward to 7726 (SPAM)'));
+    await tester.tap(find.text('Forward to 7726 (SPAM)'));
+    expect(api.calls, contains('composeSms 7726'));
+    await scrollTo(tester, find.text('FCC consumer complaint'));
+    await tester.tap(find.text('FCC consumer complaint'));
+    expect(api.calls, contains('openUrl https://consumercomplaints.fcc.gov'));
   });
 }

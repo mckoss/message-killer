@@ -66,6 +66,13 @@ class MainActivity : FlutterActivity() {
                 launch(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) || launch(Intent(Settings.ACTION_SETTINGS))
             )
             "requestDefaultSmsRole" -> requestDefaultSmsRole(result)
+            "openUrl" -> result.success(
+                call.argument<String>("url")?.let { launch(Intent(Intent.ACTION_VIEW, Uri.parse(it))) } ?: false
+            )
+            "composeSms" -> result.success(launch(
+                Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + (call.argument<String>("to") ?: "")))
+                    .putExtra("sms_body", call.argument<String>("body") ?: "")
+            ))
             "openMessagingApp" -> result.success(openMessagingApp())
             "scanInbox" -> background(result) {
                 val scan = Cleanup.scan(this, forceFull = call.argument<Boolean>("full") == true)
@@ -82,9 +89,12 @@ class MainActivity : FlutterActivity() {
                 mapOf("count" to r.count, "files" to r.files)
             }
             "deletePending" -> background(result) {
-                val stops = (call.argument<List<Map<String, String>>>("stops") ?: emptyList()).mapNotNull {
-                    val address = it["address"] ?: return@mapNotNull null
-                    StopReplies.Reply(address, it["keyword"] ?: "STOP")
+                val stops = (call.argument<List<Map<String, Any?>>>("stops") ?: emptyList()).mapNotNull {
+                    val address = it["address"] as? String ?: return@mapNotNull null
+                    StopReplies.Reply(
+                        address, it["keyword"] as? String ?: "STOP",
+                        it["originalBody"] as? String, (it["originalTime"] as? Number)?.toLong(),
+                    )
                 }
                 val (deleted, failed) = Cleanup.deletePending(this, stops)
                 if (failed == 0) Notifications.cancelCleanupReady(this)
@@ -103,8 +113,10 @@ class MainActivity : FlutterActivity() {
                 store.stopRequests().map {
                     mapOf(
                         "sender" to it.sender, "address" to it.address, "keyword" to it.keyword,
-                        "sentAt" to it.sentAt, "status" to it.status, "violations" to it.violations,
-                        "lastViolation" to it.lastViolation,
+                        "sentAt" to it.sentAt, "status" to it.status, "statusAt" to it.statusAt,
+                        "originalBody" to it.originalBody, "originalTime" to it.originalTime,
+                        "violations" to it.violations, "earlyTexts" to it.earlyTexts,
+                        "lastViolation" to it.lastViolation, "graceEndsAt" to it.graceEndsAt,
                     )
                 }
             }

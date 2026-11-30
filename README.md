@@ -57,7 +57,11 @@ RCS chat keeps working.
   Messages threads. *Filter settings → STOP replies* lists every sender you
   replied to; anyone who texts again afterwards (other than an "unsubscribed"
   confirmation) is highlighted with what they sent. *Spam over time* charts
-  STOP replies per month.
+  STOP replies per month. Each sender's record keeps the text that prompted
+  your reply, the reply and when the phone network confirmed it, and every text
+  after it, split at the 10 business days the FCC gives senders to comply. A
+  violator's record can be copied and comes with where to report it (7726,
+  the FCC, the FTC, the Washington Attorney General).
 - **Contacts are never filtered:** with Contacts access, texts from anyone in
   your contacts (including synced Google contacts) are never silenced or
   deleted. Other allowed senders can be viewed and removed under *Filter

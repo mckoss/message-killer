@@ -382,12 +382,26 @@ class ScanResult {
 
 /// An opt-out reply to send while deleting.
 class StopReply {
-  const StopReply(this.address, this.keyword);
+  const StopReply(
+    this.address,
+    this.keyword, {
+    this.originalBody,
+    this.originalTime,
+  });
 
   final String address;
   final String keyword;
 
-  Map<String, String> toMap() => {'address': address, 'keyword': keyword};
+  /// The text that prompted the reply, kept as evidence.
+  final String? originalBody;
+  final DateTime? originalTime;
+
+  Map<String, Object?> toMap() => {
+    'address': address,
+    'keyword': keyword,
+    'originalBody': originalBody,
+    'originalTime': originalTime?.millisecondsSinceEpoch,
+  };
 }
 
 /// A sender you sent STOP to, and whether it kept texting.
@@ -400,7 +414,12 @@ class StopRequest {
     required this.status,
     required this.violations,
     this.lastViolation,
-  });
+    this.earlyTexts = 0,
+    this.statusAt,
+    this.originalBody,
+    this.originalTime,
+    DateTime? graceEndsAt,
+  }) : graceEndsAt = graceEndsAt ?? sentAt;
 
   /// Normalized, for [NativeApi.listViolations].
   final String sender;
@@ -411,25 +430,47 @@ class StopRequest {
   /// "queued", "sent" or "failed".
   final String status;
 
-  /// Texts it sent after your STOP (not counting an unsubscribe confirmation).
+  /// When the phone network confirmed the send (or the failure).
+  final DateTime? statusAt;
+
+  /// The text from them that prompted your reply (null for replies sent
+  /// before this was recorded).
+  final String? originalBody;
+  final DateTime? originalTime;
+
+  /// Senders get 10 business days to honor a STOP (FCC rule); texts after
+  /// this are violations.
+  final DateTime graceEndsAt;
+
+  /// Texts it sent after [graceEndsAt] (not counting an unsubscribe
+  /// confirmation).
   final int violations;
+
+  /// Texts within the grace period: allowed, but recorded.
+  final int earlyTexts;
   final DateTime? lastViolation;
 
   bool get failed => status == 'failed';
 
-  factory StopRequest.fromMap(Map<Object?, Object?> m) => StopRequest(
-    sender: m['sender'] as String? ?? '',
-    address: m['address'] as String? ?? '',
-    keyword: m['keyword'] as String? ?? 'STOP',
-    sentAt: DateTime.fromMillisecondsSinceEpoch((m['sentAt'] as num).toInt()),
-    status: m['status'] as String? ?? 'queued',
-    violations: (m['violations'] as num?)?.toInt() ?? 0,
-    lastViolation: m['lastViolation'] == null
+  factory StopRequest.fromMap(Map<Object?, Object?> m) {
+    DateTime? time(String key) => m[key] == null
         ? null
-        : DateTime.fromMillisecondsSinceEpoch(
-            (m['lastViolation'] as num).toInt(),
-          ),
-  );
+        : DateTime.fromMillisecondsSinceEpoch((m[key] as num).toInt());
+    return StopRequest(
+      sender: m['sender'] as String? ?? '',
+      address: m['address'] as String? ?? '',
+      keyword: m['keyword'] as String? ?? 'STOP',
+      sentAt: time('sentAt')!,
+      status: m['status'] as String? ?? 'queued',
+      statusAt: time('statusAt'),
+      originalBody: m['originalBody'] as String?,
+      originalTime: time('originalTime'),
+      graceEndsAt: time('graceEndsAt'),
+      violations: (m['violations'] as num?)?.toInt() ?? 0,
+      earlyTexts: (m['earlyTexts'] as num?)?.toInt() ?? 0,
+      lastViolation: time('lastViolation'),
+    );
+  }
 }
 
 /// A text a sender sent after you replied STOP.
@@ -573,6 +614,12 @@ abstract class NativeApi {
 
   /// STOP replies and violators per month, oldest first.
   Future<List<MonthStops>> monthlyStops();
+
+  /// Opens a web page in the browser.
+  Future<void> openUrl(String url);
+
+  /// Starts a text to [to] in the messaging app, with [body] filled in.
+  Future<void> composeSms(String to, String body);
   Future<List<SpamEntry>> listSpam();
   Future<void> removeSpam(int id, {bool allowSender = false});
 
@@ -884,4 +931,12 @@ class MethodChannelNativeApi implements NativeApi {
           ),
     ];
   }
+
+  @override
+  Future<void> openUrl(String url) =>
+      _channel.invokeMethod('openUrl', {'url': url});
+
+  @override
+  Future<void> composeSms(String to, String body) =>
+      _channel.invokeMethod('composeSms', {'to': to, 'body': body});
 }

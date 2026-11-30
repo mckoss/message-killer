@@ -62,13 +62,29 @@ class _CleanupPreviewScreenState extends State<CleanupPreviewScreen> {
         e.sender: e.stopKeyword!,
   };
 
-  List<StopReply> _replies(List<SpamEntry> pending) => [
-    if (_sendStops)
-      for (final MapEntry(key: sender, value: keyword) in _stoppable(
-        pending,
-      ).entries)
-        if (!_skip.contains(sender)) StopReply(sender, keyword),
-  ];
+  /// One reply per sender, with that sender's newest text as the evidence
+  /// of what prompted it.
+  List<StopReply> _replies(List<SpamEntry> pending) {
+    if (!_sendStops) return const [];
+    final newest = <String, SpamEntry>{};
+    for (final e in pending) {
+      if (e.stopKeyword == null || e.stopSentAt != null) continue;
+      if (_skip.contains(e.sender)) continue;
+      final seen = newest[e.sender];
+      if (seen == null || e.messageTime.isAfter(seen.messageTime)) {
+        newest[e.sender] = e;
+      }
+    }
+    return [
+      for (final e in newest.values)
+        StopReply(
+          e.sender,
+          e.stopKeyword!,
+          originalBody: e.body,
+          originalTime: e.messageTime,
+        ),
+    ];
+  }
 
   Future<void> _setSendStops(bool on) async {
     setState(() => _sendStops = on);

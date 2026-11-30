@@ -15,7 +15,11 @@ import android.util.Log
  * default app it doesn't write them to the Messages threads.
  */
 object StopReplies {
-    data class Reply(val address: String, val keyword: String)
+    /** [originalBody]/[originalTime]: the text that prompted it, kept as evidence. */
+    data class Reply(
+        val address: String, val keyword: String,
+        val originalBody: String? = null, val originalTime: Long? = null,
+    )
 
     /** Sends one reply per sender; returns how many were handed to the radio. */
     fun send(context: Context, replies: List<Reply>, onProgress: (String) -> Unit = {}): Int {
@@ -26,7 +30,7 @@ object StopReplies {
         replies.distinctBy { Classifier.normalizeSender(it.address) }.forEachIndexed { i, reply ->
             onProgress("Replying ${reply.keyword}… ${i + 1} of ${replies.size}")
             if (!Classifier.canReplyTo(reply.address)) return@forEachIndexed
-            store.recordStop(reply.address, reply.keyword)
+            store.recordStop(reply.address, reply.keyword, reply.originalBody, reply.originalTime)
             val result = PendingIntent.getBroadcast(
                 context, i,
                 Intent(context, StopSentReceiver::class.java).putExtra(EXTRA_ADDRESS, reply.address),

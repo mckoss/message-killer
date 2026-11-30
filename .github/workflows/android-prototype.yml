@@ -55,6 +55,10 @@ jobs:
         if: steps.project.outputs.exists == 'true'
         with:
           channel: stable
+          # Pinned so new stable releases (e.g. 3.50's Material deprecation)
+          # don't break builds unannounced. Upgrade deliberately, with the
+          # cloud environment's setup script, in one change.
+          flutter-version: 3.47.9
           cache: true
 
       # Use a stable signing key (if configured) so new builds install as

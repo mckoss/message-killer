@@ -11,7 +11,7 @@ import java.util.concurrent.TimeUnit
  * removed from the inbox. Entries are kept for [RETENTION_DAYS] days.
  */
 class SpamStore private constructor(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "spam.db", null, 8) {
+    SQLiteOpenHelper(context.applicationContext, "spam.db", null, 9) {
 
     data class Entry(
         val id: Long,
@@ -127,6 +127,7 @@ class SpamStore private constructor(context: Context) :
         if (oldVersion in 1..4) createHistory(db)
         if (oldVersion in 1..6) dropSmsIdUnique(db)
         if (oldVersion in 1..7) createStopTables(db)
+        if (oldVersion == 8) addStopEvidence(db)
         createIndexes(db)
     }
 
@@ -170,7 +171,8 @@ class SpamStore private constructor(context: Context) :
     private fun createStopTables(db: SQLiteDatabase) {
         db.execSQL(
             "CREATE TABLE IF NOT EXISTS stop_requests (sender TEXT PRIMARY KEY, address TEXT NOT NULL, " +
-                "keyword TEXT NOT NULL, sent_at INTEGER NOT NULL, status TEXT NOT NULL)"
+                "keyword TEXT NOT NULL, sent_at INTEGER NOT NULL, status TEXT NOT NULL, " +
+                "original_body TEXT, original_time INTEGER, status_at INTEGER)"
         )
         db.execSQL(
             "CREATE TABLE IF NOT EXISTS stop_violations (id INTEGER PRIMARY KEY AUTOINCREMENT, " +
@@ -179,20 +181,42 @@ class SpamStore private constructor(context: Context) :
         )
     }
 
+    /** v9: the text that prompted the STOP, and when the radio confirmed the send. */
+    private fun addStopEvidence(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE stop_requests ADD COLUMN original_body TEXT")
+        db.execSQL("ALTER TABLE stop_requests ADD COLUMN original_time INTEGER")
+        db.execSQL("ALTER TABLE stop_requests ADD COLUMN status_at INTEGER")
+    }
+
     data class StopRequest(
         val sender: String, val address: String, val keyword: String, val sentAt: Long, val status: String,
-        val violations: Int, val lastViolation: Long?,
-    )
+        val statusAt: Long?, val originalBody: String?, val originalTime: Long?,
+        /** Texts after the grace period (the FCC's 10 business days to honor a STOP). */
+        val violations: Int,
+        /** Texts within the grace period (allowed, but recorded). */
+        val earlyTexts: Int,
+        val lastViolation: Long?,
+    ) {
+        val graceEndsAt: Long get() = sentAt + STOP_GRACE_MS
+    }
 
-    /** Records a STOP reply about to be sent (replacing an earlier one for that sender). */
+    /**
+     * Records a STOP reply about to be sent (replacing an earlier one for that
+     * sender), with the text that prompted it, as evidence.
+     */
     @Synchronized
-    fun recordStop(address: String, keyword: String, sentAt: Long = System.currentTimeMillis()) {
+    fun recordStop(
+        address: String, keyword: String, originalBody: String?, originalTime: Long?,
+        sentAt: Long = System.currentTimeMillis(),
+    ) {
         writableDatabase.insertWithOnConflict("stop_requests", null, ContentValues().apply {
             put("sender", Classifier.normalizeSender(address))
             put("address", address)
             put("keyword", keyword)
             put("sent_at", sentAt)
             put("status", STOP_QUEUED)
+            if (originalBody != null) put("original_body", originalBody)
+            if (originalTime != null) put("original_time", originalTime)
         }, SQLiteDatabase.CONFLICT_REPLACE)
         stopCache = null
         changed()
@@ -201,7 +225,11 @@ class SpamStore private constructor(context: Context) :
     @Synchronized
     fun setStopStatus(address: String, status: String) {
         writableDatabase.update(
-            "stop_requests", ContentValues().apply { put("status", status) },
+            "stop_requests",
+            ContentValues().apply {
+                put("status", status)
+                put("status_at", System.currentTimeMillis())
+            },
             "sender = ?", arrayOf(Classifier.normalizeSender(address)),
         )
         changed()
@@ -243,17 +271,26 @@ class SpamStore private constructor(context: Context) :
 
     /** Every STOP you sent, with how many texts each sender sent afterwards. */
     @Synchronized
-    fun stopRequests(): List<StopRequest> = readableDatabase.rawQuery(
-        "SELECT r.sender, r.address, r.keyword, r.sent_at, r.status, COUNT(v.id), MAX(v.message_time) " +
-            "FROM stop_requests r LEFT JOIN stop_violations v ON v.sender = r.sender " +
-            "GROUP BY r.sender ORDER BY COUNT(v.id) DESC, r.sent_at DESC",
-        null,
-    ).use { c ->
-        buildList {
-            while (c.moveToNext()) add(StopRequest(
-                c.getString(0), c.getString(1), c.getString(2), c.getLong(3), c.getString(4),
-                c.getInt(5), if (c.isNull(6)) null else c.getLong(6),
-            ))
+    fun stopRequests(): List<StopRequest> {
+        val late = "v.message_time > r.sent_at + $STOP_GRACE_MS"
+        return readableDatabase.rawQuery(
+            "SELECT r.sender, r.address, r.keyword, r.sent_at, r.status, r.status_at, r.original_body, " +
+                "r.original_time, COUNT(CASE WHEN $late THEN 1 END), " +
+                "COUNT(CASE WHEN v.id IS NOT NULL AND NOT ($late) THEN 1 END), " +
+                "MAX(CASE WHEN $late THEN v.message_time END) " +
+                "FROM stop_requests r LEFT JOIN stop_violations v ON v.sender = r.sender " +
+                "GROUP BY r.sender ORDER BY 9 DESC, 10 DESC, r.sent_at DESC",
+            null,
+        ).use { c ->
+            fun long(i: Int) = if (c.isNull(i)) null else c.getLong(i)
+            buildList {
+                while (c.moveToNext()) add(StopRequest(
+                    sender = c.getString(0), address = c.getString(1), keyword = c.getString(2),
+                    sentAt = c.getLong(3), status = c.getString(4), statusAt = long(5),
+                    originalBody = c.getString(6), originalTime = long(7),
+                    violations = c.getInt(8), earlyTexts = c.getInt(9), lastViolation = long(10),
+                ))
+            }
         }
     }
 
@@ -275,8 +312,9 @@ class SpamStore private constructor(context: Context) :
                 "WHERE status != ? GROUP BY 1", arrayOf(STOP_FAILED),
         ).use { c -> while (c.moveToNext()) stops[c.getString(0)] = c.getInt(1) }
         db.rawQuery(
-            "SELECT strftime('%Y-%m', message_time / 1000, 'unixepoch', 'localtime'), COUNT(DISTINCT sender) " +
-                "FROM stop_violations GROUP BY 1", null,
+            "SELECT strftime('%Y-%m', v.message_time / 1000, 'unixepoch', 'localtime'), COUNT(DISTINCT v.sender) " +
+                "FROM stop_violations v JOIN stop_requests r ON r.sender = v.sender " +
+                "WHERE v.message_time > r.sent_at + $STOP_GRACE_MS GROUP BY 1", null,
         ).use { c -> while (c.moveToNext()) violators[c.getString(0)] = c.getInt(1) }
         return (stops.keys + violators.keys).sorted().map { Triple(it, stops[it] ?: 0, violators[it] ?: 0) }
     }
@@ -602,6 +640,12 @@ class SpamStore private constructor(context: Context) :
         const val STOP_QUEUED = "queued"
         const val STOP_SENT = "sent"
         const val STOP_FAILED = "failed"
+
+        /**
+         * The FCC gives senders 10 business days to honor an opt-out; 16 calendar
+         * days covers weekends and holidays, so texts after that are clear violations.
+         */
+        val STOP_GRACE_MS = TimeUnit.DAYS.toMillis(16)
         const val SOURCE_NOTIFICATION = "notification"
         const val SOURCE_SMS = "sms"
         const val STATUS_SILENCED = "silenced"
