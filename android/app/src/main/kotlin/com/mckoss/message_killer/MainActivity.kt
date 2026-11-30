@@ -82,11 +82,42 @@ class MainActivity : FlutterActivity() {
                 mapOf("count" to r.count, "files" to r.files)
             }
             "deletePending" -> background(result) {
-                val (deleted, failed) = Cleanup.deletePending(this)
+                val stops = (call.argument<List<Map<String, String>>>("stops") ?: emptyList()).mapNotNull {
+                    val address = it["address"] ?: return@mapNotNull null
+                    StopReplies.Reply(address, it["keyword"] ?: "STOP")
+                }
+                val (deleted, failed) = Cleanup.deletePending(this, stops)
                 if (failed == 0) Notifications.cancelCleanupReady(this)
                 mapOf("deleted" to deleted, "failed" to failed)
             }
-            "listSpam" -> background(result) { store.list().map { it.toMap() } }
+            "listSpam" -> background(result) {
+                val stopped = store.stoppedSenders()
+                store.list().map { e ->
+                    e.toMap() + mapOf(
+                        "stopKeyword" to Classifier.stopKeyword(e.body)?.takeIf { Classifier.canReplyTo(e.sender) },
+                        "stopSentAt" to stopped[Classifier.normalizeSender(e.sender)],
+                    )
+                }
+            }
+            "listStopRequests" -> background(result) {
+                store.stopRequests().map {
+                    mapOf(
+                        "sender" to it.sender, "address" to it.address, "keyword" to it.keyword,
+                        "sentAt" to it.sentAt, "status" to it.status, "violations" to it.violations,
+                        "lastViolation" to it.lastViolation,
+                    )
+                }
+            }
+            "listViolations" -> background(result) {
+                store.violations(call.argument<String>("sender") ?: "").map { (time, body) ->
+                    mapOf("time" to time, "body" to body)
+                }
+            }
+            "monthlyStops" -> background(result) {
+                store.monthlyStops().map { (month, stops, violators) ->
+                    mapOf("month" to month, "stops" to stops, "violators" to violators)
+                }
+            }
             "prunePreview" -> background(result) {
                 Cleanup.prunePreview(this).map {
                     mapOf(
@@ -161,6 +192,7 @@ class MainActivity : FlutterActivity() {
                 "allowedSenders" to settings.allowedSenders,
                 "categories" to settings.enabledCategories.map { it.key },
                 "ownerNames" to settings.ownerNames,
+                "sendStopReplies" to settings.sendStopReplies,
                 "suggestedName" to ownerFirstName(),
             ) }
             "updateSettings" -> {
@@ -172,6 +204,7 @@ class MainActivity : FlutterActivity() {
                 call.argument<List<String>>("customKeywords")?.let { settings.customKeywords = it }
                 call.argument<List<String>>("allowedSenders")?.let { settings.allowedSenders = it }
                 call.argument<List<String>>("ownerNames")?.let { settings.ownerNames = it }
+                call.argument<Boolean>("sendStopReplies")?.let { settings.sendStopReplies = it }
                 call.argument<List<String>>("categories")?.let { keys ->
                     settings.enabledCategories = keys.mapNotNull { Classifier.Category.fromKey(it) }.toSet()
                 }

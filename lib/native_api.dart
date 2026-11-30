@@ -167,6 +167,8 @@ class SpamEntry {
     required this.score,
     required this.reasons,
     this.category = SpamCategory.political,
+    this.stopKeyword,
+    this.stopSentAt,
   });
 
   final int id;
@@ -179,6 +181,13 @@ class SpamEntry {
   final double score;
   final List<String> reasons;
   final SpamCategory category;
+
+  /// The opt-out reply its footer asks for ("STOP", "END"), or null if the
+  /// text has no opt-out footer or the sender can't be texted back.
+  final String? stopKeyword;
+
+  /// When you sent this sender STOP, if you have.
+  final DateTime? stopSentAt;
 
   String get statusLabel => switch (status) {
     SpamStatus.silenced =>
@@ -218,6 +227,10 @@ class SpamEntry {
     score: (m['score'] as num?)?.toDouble() ?? 0,
     reasons: ((m['reasons'] as List?) ?? const []).cast<String>(),
     category: SpamCategory.fromKey(m['category']) ?? SpamCategory.political,
+    stopKeyword: m['stopKeyword'] as String?,
+    stopSentAt: m['stopSentAt'] == null
+        ? null
+        : DateTime.fromMillisecondsSinceEpoch((m['stopSentAt'] as num).toInt()),
   );
 }
 
@@ -230,6 +243,7 @@ class FilterSettings {
     this.categories = const {...SpamCategory.filterable},
     this.ownerNames = const [],
     this.suggestedName,
+    this.sendStopReplies = false,
   });
 
   final bool liveFilter;
@@ -246,6 +260,9 @@ class FilterSettings {
   /// First name from the phone's owner profile, offered when [ownerNames] is empty.
   final String? suggestedName;
 
+  /// Reply STOP/END to mass texters when deleting their texts.
+  final bool sendStopReplies;
+
   factory FilterSettings.fromMap(Map<Object?, Object?> m) => FilterSettings(
     liveFilter: m['liveFilter'] == true,
     dailyCleanup: m['dailyCleanup'] == true,
@@ -256,6 +273,7 @@ class FilterSettings {
         : {for (final k in m['categories'] as List) ?SpamCategory.fromKey(k)},
     ownerNames: ((m['ownerNames'] as List?) ?? const []).cast<String>(),
     suggestedName: m['suggestedName'] as String?,
+    sendStopReplies: m['sendStopReplies'] == true,
   );
 }
 
@@ -360,6 +378,78 @@ class ScanResult {
   }
 
   final int pending;
+}
+
+/// An opt-out reply to send while deleting.
+class StopReply {
+  const StopReply(this.address, this.keyword);
+
+  final String address;
+  final String keyword;
+
+  Map<String, String> toMap() => {'address': address, 'keyword': keyword};
+}
+
+/// A sender you sent STOP to, and whether it kept texting.
+class StopRequest {
+  const StopRequest({
+    required this.sender,
+    required this.address,
+    required this.keyword,
+    required this.sentAt,
+    required this.status,
+    required this.violations,
+    this.lastViolation,
+  });
+
+  /// Normalized, for [NativeApi.listViolations].
+  final String sender;
+  final String address;
+  final String keyword;
+  final DateTime sentAt;
+
+  /// "queued", "sent" or "failed".
+  final String status;
+
+  /// Texts it sent after your STOP (not counting an unsubscribe confirmation).
+  final int violations;
+  final DateTime? lastViolation;
+
+  bool get failed => status == 'failed';
+
+  factory StopRequest.fromMap(Map<Object?, Object?> m) => StopRequest(
+    sender: m['sender'] as String? ?? '',
+    address: m['address'] as String? ?? '',
+    keyword: m['keyword'] as String? ?? 'STOP',
+    sentAt: DateTime.fromMillisecondsSinceEpoch((m['sentAt'] as num).toInt()),
+    status: m['status'] as String? ?? 'queued',
+    violations: (m['violations'] as num?)?.toInt() ?? 0,
+    lastViolation: m['lastViolation'] == null
+        ? null
+        : DateTime.fromMillisecondsSinceEpoch(
+            (m['lastViolation'] as num).toInt(),
+          ),
+  );
+}
+
+/// A text a sender sent after you replied STOP.
+class StopViolation {
+  const StopViolation(this.time, this.body);
+
+  final DateTime time;
+  final String body;
+}
+
+/// STOP replies sent, and senders who texted anyway, in one month.
+class MonthStops {
+  const MonthStops(this.year, this.month, this.stops, this.violators);
+
+  final int year;
+
+  /// 1-12.
+  final int month;
+  final int stops;
+  final int violators;
 }
 
 class DeleteResult {
@@ -470,7 +560,19 @@ abstract class NativeApi {
 
   /// What the running scan or delete is doing right now (empty when idle).
   Future<String> scanProgress();
-  Future<DeleteResult> deletePending();
+
+  /// Deletes the texts waiting to be deleted, first sending [stops] (needs the
+  /// default SMS role).
+  Future<DeleteResult> deletePending({List<StopReply> stops = const []});
+
+  /// Every STOP reply sent, violators first.
+  Future<List<StopRequest>> listStopRequests();
+
+  /// Texts [sender] (as in [StopRequest.sender]) sent after your STOP.
+  Future<List<StopViolation>> listViolations(String sender);
+
+  /// STOP replies and violators per month, oldest first.
+  Future<List<MonthStops>> monthlyStops();
   Future<List<SpamEntry>> listSpam();
   Future<void> removeSpam(int id, {bool allowSender = false});
 
@@ -487,6 +589,7 @@ abstract class NativeApi {
     List<String>? customKeywords,
     List<String>? allowedSenders,
     List<String>? ownerNames,
+    bool? sendStopReplies,
     Set<SpamCategory>? categories,
   });
   Future<ClassifyResult> classify(String text, {String? sender});
@@ -588,8 +691,10 @@ class MethodChannelNativeApi implements NativeApi {
       await _channel.invokeMethod<String>('scanProgress') ?? '';
 
   @override
-  Future<DeleteResult> deletePending() async {
-    final m = await _map('deletePending');
+  Future<DeleteResult> deletePending({List<StopReply> stops = const []}) async {
+    final m = await _map('deletePending', {
+      'stops': [for (final s in stops) s.toMap()],
+    });
     return DeleteResult(
       deleted: (m['deleted'] as num?)?.toInt() ?? 0,
       failed: (m['failed'] as num?)?.toInt() ?? 0,
@@ -633,12 +738,14 @@ class MethodChannelNativeApi implements NativeApi {
     List<String>? customKeywords,
     List<String>? allowedSenders,
     List<String>? ownerNames,
+    bool? sendStopReplies,
     Set<SpamCategory>? categories,
   }) => _channel.invokeMethod('updateSettings', {
     'liveFilter': ?liveFilter,
     'dailyCleanup': ?dailyCleanup,
     'customKeywords': ?customKeywords,
     'ownerNames': ?ownerNames,
+    'sendStopReplies': ?sendStopReplies,
     'allowedSenders': ?allowedSenders,
     'categories': ?categories?.map((c) => c.key).toList(),
   });
@@ -738,5 +845,43 @@ class MethodChannelNativeApi implements NativeApi {
       count: (m['count'] as num?)?.toInt() ?? 0,
       files: ((m['files'] as List?) ?? const []).cast<String>(),
     );
+  }
+
+  @override
+  Future<List<StopRequest>> listStopRequests() async {
+    final rows = await _channel.invokeMethod<List<Object?>>('listStopRequests');
+    return [
+      for (final r in rows ?? const [])
+        StopRequest.fromMap(r! as Map<Object?, Object?>),
+    ];
+  }
+
+  @override
+  Future<List<StopViolation>> listViolations(String sender) async {
+    final rows = await _channel.invokeMethod<List<Object?>>('listViolations', {
+      'sender': sender,
+    });
+    return [
+      for (final r in (rows ?? const []).cast<Map<Object?, Object?>>())
+        StopViolation(
+          DateTime.fromMillisecondsSinceEpoch((r['time'] as num).toInt()),
+          r['body'] as String? ?? '',
+        ),
+    ];
+  }
+
+  @override
+  Future<List<MonthStops>> monthlyStops() async {
+    final rows = await _channel.invokeMethod<List<Object?>>('monthlyStops');
+    return [
+      for (final r in (rows ?? const []).cast<Map<Object?, Object?>>())
+        if ((r['month'] as String? ?? '').split('-') case [final y, final m])
+          MonthStops(
+            int.parse(y),
+            int.parse(m),
+            (r['stops'] as num?)?.toInt() ?? 0,
+            (r['violators'] as num?)?.toInt() ?? 0,
+          ),
+    ];
   }
 }

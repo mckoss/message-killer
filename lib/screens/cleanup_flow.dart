@@ -39,13 +39,14 @@ Future<void> runCleanup(
   }
   if (!context.mounted) return;
 
-  final confirmed = await navigator.push<bool>(
+  // Null: cancelled. Otherwise the STOP replies to send (possibly none).
+  final stops = await navigator.push<List<StopReply>>(
     MaterialPageRoute(
       builder: (_) =>
           CleanupPreviewScreen(api: api, status: status, scan: scan),
     ),
   );
-  if (confirmed != true) return;
+  if (stops == null) return;
 
   if (!context.mounted || !await _becomeDefault(context, api)) {
     messenger.showSnackBar(
@@ -63,7 +64,7 @@ Future<void> runCleanup(
     context,
     api,
     'Deleting',
-    api.deletePending,
+    () => api.deletePending(stops: stops),
   );
   await navigator.push(
     MaterialPageRoute<void>(

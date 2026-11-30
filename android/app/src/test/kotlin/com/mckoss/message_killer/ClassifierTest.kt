@@ -341,4 +341,32 @@ class ClassifierTest {
         assertFalse(Classifier.fingerprint(emptyList(), emptyList()) ==
             Classifier.fingerprint(emptyList(), emptyList(), ownerNames = listOf("Alex")))
     }
+
+    @Test
+    fun stopRepliesUseTheFootersKeyword() {
+        assertEquals("STOP", Classifier.stopKeyword("Chip in now! Reply STOP to quit"))
+        assertEquals("STOP", Classifier.stopKeyword("Flip the senate\n\nStop2End"))
+        assertEquals("END", Classifier.stopKeyword("Vote today!\nEnd2End"))
+        assertEquals("STOPALL", Classifier.stopKeyword("Share your opinion STOPALL 2 end"))
+        assertEquals(null, Classifier.stopKeyword("Hey, are we still on for dinner?"))
+    }
+
+    @Test
+    fun onlyNumbersAndShortCodesCanBeRepliedTo() {
+        assertTrue(Classifier.canReplyTo("+1 (206) 555-0100"))
+        assertTrue(Classifier.canReplyTo("88022"))
+        assertFalse(Classifier.canReplyTo("d4vtcnbs@rcs.google.com"))
+        assertFalse(Classifier.canReplyTo("CVS"))
+        assertFalse(Classifier.canReplyTo("1234"))
+    }
+
+    @Test
+    fun unsubscribeConfirmationsAreNotViolations() {
+        assertTrue(Classifier.isOptOutConfirmation("You have been unsubscribed and will no longer receive messages."))
+        assertTrue(Classifier.isOptOutConfirmation("You've opted out. No more msgs will be sent."))
+        assertFalse(Classifier.isOptOutConfirmation("Last chance to chip in before midnight!"))
+        assertTrue(Classifier.isOptOutKeyword(" stop "))
+        assertTrue(Classifier.isOptOutKeyword("END"))
+        assertFalse(Classifier.isOptOutKeyword("stop by later?"))
+    }
 }

@@ -6,6 +6,7 @@ import 'allowed_senders_screen.dart';
 import 'cleanup_flow.dart';
 import 'flagged_senders_screen.dart';
 import 'scan_debug_screen.dart';
+import 'stop_replies_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key, required this.api});
@@ -145,6 +146,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     onTap: () => Navigator.of(context).push(
                       MaterialPageRoute<void>(
                         builder: (_) => ScanDebugScreen(api: widget.api),
+                      ),
+                    ),
+                  ),
+                ),
+                Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.do_not_disturb_on_outlined),
+                    title: const Text('STOP replies'),
+                    subtitle: const Text(
+                      'Senders you replied STOP to, and which ones kept texting',
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => StopRepliesScreen(api: widget.api),
                       ),
                     ),
                   ),

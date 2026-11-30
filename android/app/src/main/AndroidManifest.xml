@@ -55,6 +55,9 @@
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
+        <!-- Result of a STOP reply sent during cleanup. -->
+        <receiver android:name=".StopSentReceiver" android:exported="false" />
+
         <!-- The four components Android requires before an app may become the
              default SMS app (which is the only way to delete messages). -->
         <receiver

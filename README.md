@@ -49,6 +49,15 @@ RCS chat keeps working.
 - **Last scan details** (*Filter settings*): the newest 50 texts the last
   scan checked, with each one's score and the rules that fired; exportable
   as JSON for analysis.
+- **STOP replies (optional):** the review screen before deleting has a
+  "Reply STOP before deleting" switch. It replies once to each sender whose
+  texts carry an opt-out footer, with the word the footer asks for (STOP, END,
+  STOPALL); tap the stop sign on a text to skip that sender. Replies go out
+  while Message Killer briefly holds the SMS role, so they don't appear in your
+  Messages threads. *Filter settings → STOP replies* lists every sender you
+  replied to; anyone who texts again afterwards (other than an "unsubscribed"
+  confirmation) is highlighted with what they sent. *Spam over time* charts
+  STOP replies per month.
 - **Contacts are never filtered:** with Contacts access, texts from anyone in
   your contacts (including synced Google contacts) are never silenced or
   deleted. Other allowed senders can be viewed and removed under *Filter

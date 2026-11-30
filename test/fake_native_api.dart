@@ -31,6 +31,7 @@ class FakeNativeApi implements NativeApi {
   bool dailyCleanup = false;
   List<String> customKeywords = [];
   List<String> ownerNames = [];
+  bool sendStopReplies = false;
   String? suggestedName;
   List<String> allowedSenders = [];
   Set<SpamCategory> categories = {...SpamCategory.filterable};
@@ -120,9 +121,13 @@ class FakeNativeApi implements NativeApi {
   @override
   Future<String> scanProgress() async => 'Reading your messages…';
 
+  /// STOP replies passed to the last [deletePending].
+  List<StopReply> sentStops = [];
+
   @override
-  Future<DeleteResult> deletePending() async {
+  Future<DeleteResult> deletePending({List<StopReply> stops = const []}) async {
     calls.add('deletePending');
+    sentStops = stops;
     final deleted = pending;
     spam = [
       for (final e in spam)
@@ -179,6 +184,7 @@ class FakeNativeApi implements NativeApi {
     dailyCleanup: dailyCleanup,
     customKeywords: List.of(customKeywords),
     ownerNames: List.of(ownerNames),
+    sendStopReplies: sendStopReplies,
     suggestedName: suggestedName,
     allowedSenders: List.of(allowedSenders),
     categories: {...categories},
@@ -191,6 +197,7 @@ class FakeNativeApi implements NativeApi {
     List<String>? customKeywords,
     List<String>? allowedSenders,
     List<String>? ownerNames,
+    bool? sendStopReplies,
     Set<SpamCategory>? categories,
   }) async {
     if (categories != null) this.categories = categories;
@@ -198,6 +205,7 @@ class FakeNativeApi implements NativeApi {
     if (dailyCleanup != null) this.dailyCleanup = dailyCleanup;
     if (customKeywords != null) this.customKeywords = customKeywords;
     if (ownerNames != null) this.ownerNames = ownerNames;
+    if (sendStopReplies != null) this.sendStopReplies = sendStopReplies;
     if (allowedSenders != null) this.allowedSenders = allowedSenders;
   }
 
@@ -267,6 +275,20 @@ class FakeNativeApi implements NativeApi {
 
   List<Map<Object?, Object?>> monthRows = [];
 
+  List<StopRequest> stopRequests = [];
+  Map<String, List<StopViolation>> violations = {};
+  List<MonthStops> stopMonths = [];
+
+  @override
+  Future<List<StopRequest>> listStopRequests() async => stopRequests;
+
+  @override
+  Future<List<StopViolation>> listViolations(String sender) async =>
+      violations[sender] ?? const [];
+
+  @override
+  Future<List<MonthStops>> monthlyStops() async => stopMonths;
+
   /// JSON as the native side saves it.
   String? scanDebugJson;
 
@@ -296,7 +318,11 @@ SpamEntry spamEntry(
   SpamCategory category = SpamCategory.political,
   double score = 6,
   DateTime? time,
+  String? stopKeyword,
+  DateTime? stopSentAt,
 }) => SpamEntry(
+  stopKeyword: stopKeyword,
+  stopSentAt: stopSentAt,
   category: category,
   id: id,
   source: 'notification',

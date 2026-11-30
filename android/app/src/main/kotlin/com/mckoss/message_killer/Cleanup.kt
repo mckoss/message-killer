@@ -121,6 +121,11 @@ object Cleanup {
         }
         val tainted = store.taintedSenders()
 
+        // Anything from a sender you sent STOP to, after you sent it, is recorded.
+        if (store.stoppedSenders().isNotEmpty()) {
+            store.recordViolations(messages.map { Triple(it.address, it.date, it.body) })
+        }
+
         var filed = 0
         val finalResults = ArrayList<Classifier.Result>(messages.size)
         store.inTransaction {
@@ -307,10 +312,12 @@ object Cleanup {
 
     /** Deletes pending messages from the inbox. Requires being the default SMS app. */
     @Synchronized
-    fun deletePending(context: Context): Pair<Int, Int> {
+    fun deletePending(context: Context, stops: List<StopReplies.Reply> = emptyList()): Pair<Int, Int> {
         val store = SpamStore.get(context)
         val pending = store.pendingSmsIds()
         if (!isDefaultSmsApp(context)) return 0 to pending.size
+        // Opt-out replies first, while we hold the SMS role (it grants SEND_SMS).
+        StopReplies.send(context, stops) { progress = it }
         pruneCache = null
         SmsInbox.delete(context, pending) { progress = it }
         // Verify against the inbox rather than trusting delete() counts.

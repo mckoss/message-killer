@@ -25,6 +25,11 @@ class AppSettings(context: Context) {
         get() = readList(KEY_ALLOWED_SENDERS)
         set(value) = writeList(KEY_ALLOWED_SENDERS, value)
 
+    /** Reply STOP/END to mass texters during a cleanup (choosable per sender). */
+    var sendStopReplies: Boolean
+        get() = prefs.getBoolean(KEY_SEND_STOP, false)
+        set(value) = prefs.edit().putBoolean(KEY_SEND_STOP, value).apply()
+
     /** Your first name and nicknames, for spotting wrong-number scams ("Hi Anna"). */
     var ownerNames: List<String>
         get() = readList(KEY_OWNER_NAMES)
@@ -119,5 +124,6 @@ class AppSettings(context: Context) {
         private const val KEY_CATEGORIES = "categories"
         private const val KEY_LAST_SCAN_FINGERPRINT = "last_scan_fingerprint"
         private const val KEY_OWNER_NAMES = "owner_names"
+        private const val KEY_SEND_STOP = "send_stop_replies"
     }
 }

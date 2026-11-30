@@ -725,4 +725,121 @@ void main() {
     await tester.pumpAndSettle();
     expect(api.calls, contains('exportScanDebug'));
   });
+
+  testWidgets('cleanup: reply STOP to chosen senders before deleting', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final api = FakeNativeApi(
+      spam: [
+        spamEntry(
+          1,
+          status: SpamStatus.pendingDelete,
+          sender: '+12065550101',
+          stopKeyword: 'STOP',
+        ),
+        spamEntry(
+          2,
+          status: SpamStatus.pendingDelete,
+          sender: '+12065550101',
+          stopKeyword: 'STOP',
+        ),
+        spamEntry(
+          3,
+          status: SpamStatus.pendingDelete,
+          sender: '+12065550102',
+          stopKeyword: 'END',
+        ),
+        spamEntry(4, status: SpamStatus.pendingDelete, sender: '+12065550103'),
+        spamEntry(
+          5,
+          status: SpamStatus.pendingDelete,
+          sender: '+12065550104',
+          stopKeyword: 'STOP',
+          stopSentAt: DateTime(2026, 9, 1),
+          time: DateTime(2026, 10, 1), // newest: listed first
+        ),
+      ],
+    );
+    await tester.pumpWidget(MessageKillerApp(api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Scan now'));
+    await pumpABit(tester);
+    expect(find.text('Review before deleting'), findsOneWidget);
+
+    // Off by default; a sender that ignored an earlier STOP is called out.
+    expect(find.textContaining('2 senders offer an opt-out'), findsOneWidget);
+    expect(find.textContaining('Ignored your STOP'), findsOneWidget);
+
+    await tester.tap(find.text('Reply STOP before deleting'));
+    await pumpABit(tester);
+    expect(api.sendStopReplies, isTrue);
+    expect(find.text('Will reply STOP'), findsNWidgets(2));
+    expect(find.text('Will reply END'), findsOneWidget);
+
+    // Skip the END sender.
+    await tester.tap(find.byTooltip("Don't reply END to this sender"));
+    await pumpABit(tester);
+    expect(find.text("Won't reply END"), findsOneWidget);
+    expect(
+      find.textContaining('Replies STOP to 1 sender first'),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Delete 5'));
+    await pumpABit(tester);
+    expect(api.calls, contains('deletePending'));
+    expect(
+      [for (final s in api.sentStops) '${s.address}:${s.keyword}'],
+      ['+12065550101:STOP'],
+    );
+  });
+
+  testWidgets('STOP replies page highlights senders that kept texting', (
+    tester,
+  ) async {
+    final api = FakeNativeApi()
+      ..stopRequests = [
+        StopRequest(
+          sender: '2065550101',
+          address: '+12065550101',
+          keyword: 'STOP',
+          sentAt: DateTime(2026, 9, 1),
+          status: 'sent',
+          violations: 2,
+          lastViolation: DateTime(2026, 9, 20),
+        ),
+        StopRequest(
+          sender: '2065550102',
+          address: '+12065550102',
+          keyword: 'END',
+          sentAt: DateTime(2026, 9, 2),
+          status: 'sent',
+          violations: 0,
+        ),
+      ]
+      ..violations = {
+        '2065550101': [StopViolation(DateTime(2026, 9, 20), 'Chip in now!')],
+      };
+    await tester.pumpWidget(MessageKillerApp(api: api));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Filter settings'));
+    await tester.pumpAndSettle();
+    await scrollTo(tester, find.text('STOP replies'));
+    await tester.tap(find.text('STOP replies'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('You replied STOP to 2 senders'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('1 sender kept texting'), findsOneWidget);
+    expect(find.textContaining('texted 2 times since'), findsOneWidget);
+
+    await tester.tap(find.text('+12065550101'));
+    await tester.pumpAndSettle();
+    expect(find.text('Chip in now!'), findsOneWidget);
+  });
 }

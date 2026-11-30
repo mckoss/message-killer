@@ -11,7 +11,7 @@ import java.util.concurrent.TimeUnit
  * removed from the inbox. Entries are kept for [RETENTION_DAYS] days.
  */
 class SpamStore private constructor(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "spam.db", null, 7) {
+    SQLiteOpenHelper(context.applicationContext, "spam.db", null, 8) {
 
     data class Entry(
         val id: Long,
@@ -49,6 +49,7 @@ class SpamStore private constructor(context: Context) :
         createIndexes(db)
         createTainted(db)
         createHistory(db)
+        createStopTables(db)
     }
 
     /**
@@ -125,6 +126,7 @@ class SpamStore private constructor(context: Context) :
         }
         if (oldVersion in 1..4) createHistory(db)
         if (oldVersion in 1..6) dropSmsIdUnique(db)
+        if (oldVersion in 1..7) createStopTables(db)
         createIndexes(db)
     }
 
@@ -158,6 +160,125 @@ class SpamStore private constructor(context: Context) :
             }
         }
         return totals.map { (k, n) -> Triple(k.first, k.second, n) }.sortedBy { it.first }
+    }
+
+    /**
+     * STOP replies you sent (one per normalized sender) and texts those senders
+     * sent afterwards ("violations"), kept indefinitely: they're a record of who
+     * ignored an opt-out.
+     */
+    private fun createStopTables(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS stop_requests (sender TEXT PRIMARY KEY, address TEXT NOT NULL, " +
+                "keyword TEXT NOT NULL, sent_at INTEGER NOT NULL, status TEXT NOT NULL)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS stop_violations (id INTEGER PRIMARY KEY AUTOINCREMENT, " +
+                "sender TEXT NOT NULL, message_time INTEGER NOT NULL, body TEXT NOT NULL, " +
+                "UNIQUE (sender, message_time, body))"
+        )
+    }
+
+    data class StopRequest(
+        val sender: String, val address: String, val keyword: String, val sentAt: Long, val status: String,
+        val violations: Int, val lastViolation: Long?,
+    )
+
+    /** Records a STOP reply about to be sent (replacing an earlier one for that sender). */
+    @Synchronized
+    fun recordStop(address: String, keyword: String, sentAt: Long = System.currentTimeMillis()) {
+        writableDatabase.insertWithOnConflict("stop_requests", null, ContentValues().apply {
+            put("sender", Classifier.normalizeSender(address))
+            put("address", address)
+            put("keyword", keyword)
+            put("sent_at", sentAt)
+            put("status", STOP_QUEUED)
+        }, SQLiteDatabase.CONFLICT_REPLACE)
+        stopCache = null
+        changed()
+    }
+
+    @Synchronized
+    fun setStopStatus(address: String, status: String) {
+        writableDatabase.update(
+            "stop_requests", ContentValues().apply { put("status", status) },
+            "sender = ?", arrayOf(Classifier.normalizeSender(address)),
+        )
+        changed()
+    }
+
+    @Volatile private var stopCache: Map<String, Long>? = null
+
+    /** Normalized sender → when you sent it STOP. Cached: checked for every text scanned. */
+    @Synchronized
+    fun stoppedSenders(): Map<String, Long> = stopCache ?: readableDatabase
+        .rawQuery("SELECT sender, sent_at FROM stop_requests WHERE status != ?", arrayOf(STOP_FAILED))
+        .use { c -> buildMap { while (c.moveToNext()) put(c.getString(0), c.getLong(1)) } }
+        .also { stopCache = it }
+
+    /**
+     * Saves texts that arrived from a sender after you sent it STOP, except the
+     * one "you've been unsubscribed" confirmation. Returns how many were new.
+     */
+    @Synchronized
+    fun recordViolations(messages: Collection<Triple<String, Long, String>>): Int {
+        val stopped = stoppedSenders()
+        if (stopped.isEmpty() || messages.isEmpty()) return 0
+        var added = 0
+        inTransaction {
+            for ((sender, time, body) in messages) {
+                val key = Classifier.normalizeSender(sender)
+                val sentAt = stopped[key] ?: continue
+                if (time <= sentAt || Classifier.isOptOutConfirmation(body)) continue
+                val row = writableDatabase.insertWithOnConflict("stop_violations", null, ContentValues().apply {
+                    put("sender", key)
+                    put("message_time", time)
+                    put("body", body)
+                }, SQLiteDatabase.CONFLICT_IGNORE)
+                if (row != -1L) added++
+            }
+        }
+        return added
+    }
+
+    /** Every STOP you sent, with how many texts each sender sent afterwards. */
+    @Synchronized
+    fun stopRequests(): List<StopRequest> = readableDatabase.rawQuery(
+        "SELECT r.sender, r.address, r.keyword, r.sent_at, r.status, COUNT(v.id), MAX(v.message_time) " +
+            "FROM stop_requests r LEFT JOIN stop_violations v ON v.sender = r.sender " +
+            "GROUP BY r.sender ORDER BY COUNT(v.id) DESC, r.sent_at DESC",
+        null,
+    ).use { c ->
+        buildList {
+            while (c.moveToNext()) add(StopRequest(
+                c.getString(0), c.getString(1), c.getString(2), c.getLong(3), c.getString(4),
+                c.getInt(5), if (c.isNull(6)) null else c.getLong(6),
+            ))
+        }
+    }
+
+    /** Texts [sender] (normalized) sent after your STOP, newest first. */
+    @Synchronized
+    fun violations(sender: String): List<Pair<Long, String>> = readableDatabase.rawQuery(
+        "SELECT message_time, body FROM stop_violations WHERE sender = ? ORDER BY message_time DESC",
+        arrayOf(sender),
+    ).use { c -> buildList { while (c.moveToNext()) add(c.getLong(0) to c.getString(1)) } }
+
+    /** Per month: senders you sent STOP to, and senders who texted again after it. */
+    @Synchronized
+    fun monthlyStops(): List<Triple<String, Int, Int>> {
+        val stops = HashMap<String, Int>()
+        val violators = HashMap<String, Int>()
+        val db = readableDatabase
+        db.rawQuery(
+            "SELECT strftime('%Y-%m', sent_at / 1000, 'unixepoch', 'localtime'), COUNT(*) FROM stop_requests " +
+                "WHERE status != ? GROUP BY 1", arrayOf(STOP_FAILED),
+        ).use { c -> while (c.moveToNext()) stops[c.getString(0)] = c.getInt(1) }
+        db.rawQuery(
+            "SELECT strftime('%Y-%m', message_time / 1000, 'unixepoch', 'localtime'), COUNT(DISTINCT sender) " +
+                "FROM stop_violations GROUP BY 1", null,
+        ).use { c -> while (c.moveToNext()) violators[c.getString(0)] = c.getInt(1) }
+        return (stops.keys + violators.keys).sorted().map { Triple(it, stops[it] ?: 0, violators[it] ?: 0) }
     }
 
     /**
@@ -253,6 +374,7 @@ class SpamStore private constructor(context: Context) :
     fun recordSilenced(sender: String, body: String, messageTime: Long, result: Classifier.Result): Boolean {
         if (findSimilar(body, messageTime, requireNoSmsId = false) != null) return false
         insert(SOURCE_NOTIFICATION, STATUS_SILENCED, sender, body, messageTime, result, smsId = null)
+        recordViolations(listOf(Triple(sender, messageTime, body)))
         return true
     }
 
@@ -299,6 +421,7 @@ class SpamStore private constructor(context: Context) :
     @Synchronized
     fun recordIntercepted(sender: String, body: String, messageTime: Long, result: Classifier.Result) {
         insert(SOURCE_SMS, STATUS_DELETED, sender, body, messageTime, result, smsId = null)
+        recordViolations(listOf(Triple(sender, messageTime, body)))
     }
 
     @Synchronized
@@ -476,6 +599,9 @@ class SpamStore private constructor(context: Context) :
 
     companion object {
         const val RETENTION_DAYS = 90L
+        const val STOP_QUEUED = "queued"
+        const val STOP_SENT = "sent"
+        const val STOP_FAILED = "failed"
         const val SOURCE_NOTIFICATION = "notification"
         const val SOURCE_SMS = "sms"
         const val STATUS_SILENCED = "silenced"

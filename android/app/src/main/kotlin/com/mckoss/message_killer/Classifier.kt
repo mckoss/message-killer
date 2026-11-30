@@ -234,6 +234,41 @@ class Classifier(
 
         private fun phrase(p: String) = Regex("""(?<![\p{L}\p{N}])(?:$p)(?![\p{L}\p{N}])""", RegexOption.IGNORE_CASE)
 
+        private val FOOTER_REGEX = Regex(FOOTER, RegexOption.IGNORE_CASE)
+        private val END_FOOTER = Regex("""\bend\s*(2|to)\s*end\b""", RegexOption.IGNORE_CASE)
+        private val STOPALL_FOOTER = Regex("""\bstop\s*all\b""", RegexOption.IGNORE_CASE)
+        private val REPLYABLE = Regex("""^\+?[\d\s().-]+$""")
+
+        /**
+         * The word to reply to opt out ("STOP", "END" for "End2End", "STOPALL"),
+         * or null if the text has no opt-out footer, so there's no promise to
+         * honor a reply.
+         */
+        fun stopKeyword(body: String): String? = when {
+            !FOOTER_REGEX.containsMatchIn(body) -> null
+            END_FOOTER.containsMatchIn(body) -> "END"
+            STOPALL_FOOTER.containsMatchIn(body) -> "STOPALL"
+            else -> "STOP"
+        }
+
+        /** A phone number or short code we can text back (not a group ID or a name). */
+        fun canReplyTo(sender: String): Boolean {
+            val s = sender.trim()
+            return REPLYABLE.matches(s) && s.count { it.isDigit() } in 5..15
+        }
+
+        private val OPT_OUT_CONFIRMATION = Regex(
+            """unsubscribed|opted[-\s]?out|(no|not\s+receive\s+any)\s+(more|further)\s+(messages|texts|msgs)|will\s+(no\s+longer|not)\s+receive|removed\s+from\s+(our|this|the)\s+(list|program)""",
+            RegexOption.IGNORE_CASE,
+        )
+
+        /** "You have been unsubscribed…": the one reply allowed after a STOP. */
+        fun isOptOutConfirmation(body: String) = OPT_OUT_CONFIRMATION.containsMatchIn(body)
+
+        /** A bare opt-out keyword: replying this to a sender isn't a conversation. */
+        fun isOptOutKeyword(body: String) =
+            body.trim().uppercase() in setOf("STOP", "END", "STOPALL", "UNSUBSCRIBE", "CANCEL", "QUIT", "STOP ALL")
+
         /** Lower-cases names and strips phone numbers down to their last 10 digits. */
         fun normalizeSender(sender: String): String {
             val digits = sender.filter { it.isDigit() }

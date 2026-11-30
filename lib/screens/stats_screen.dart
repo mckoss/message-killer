@@ -2,8 +2,10 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../format.dart';
 import '../native_api.dart';
 import 'loading_view.dart';
+import 'stop_replies_screen.dart';
 
 const _monthNames = [
   'January',
@@ -56,6 +58,7 @@ class StatsScreen extends StatefulWidget {
 
 class _StatsScreenState extends State<StatsScreen> {
   List<MonthStats>? _months;
+  List<MonthStops> _stops = const [];
   int? _selected;
 
   @override
@@ -63,6 +66,9 @@ class _StatsScreenState extends State<StatsScreen> {
     super.initState();
     widget.api.monthlyStats().then((m) {
       if (mounted) setState(() => _months = m);
+    });
+    widget.api.monthlyStops().then((m) {
+      if (mounted) setState(() => _stops = m);
     });
   }
 
@@ -128,6 +134,8 @@ class _StatsScreenState extends State<StatsScreen> {
         ),
         const SizedBox(height: 16),
         _table(context, months),
+        const SizedBox(height: 24),
+        _StopSection(api: widget.api, months: _stops),
       ],
     );
   }
@@ -516,4 +524,113 @@ class _BarsPainter extends CustomPainter {
       old.top != top ||
       old.height != height ||
       old.scaler != scaler;
+}
+
+/// STOP replies sent per month, and how many of those senders texted anyway.
+class _StopSection extends StatelessWidget {
+  const _StopSection({required this.api, required this.months});
+
+  final NativeApi api;
+  final List<MonthStops> months;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final muted = theme.colorScheme.onSurfaceVariant;
+    final sent = months.fold(0, (a, m) => a + m.stops);
+    final ignored = months.fold(0, (a, m) => a + m.violators);
+    final top = months.fold(1, (a, m) => math.max(a, m.stops));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('STOP replies', style: theme.textTheme.titleMedium),
+        const SizedBox(height: 4),
+        Text(
+          sent == 0
+              ? 'None yet. Turn on "Reply STOP before deleting" on the review screen.'
+              : '${plural(sent, 'sender')} sent STOP'
+                    '${ignored == 0 ? '; none texted again.' : '. Red: senders who texted again that month.'}',
+          style: theme.textTheme.bodyMedium?.copyWith(color: muted),
+        ),
+        if (months.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 132,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              reverse: true, // newest month first
+              children: [
+                for (final m in months.reversed) _StopBar(month: m, top: top),
+              ],
+            ),
+          ),
+        ],
+        Card(
+          margin: const EdgeInsets.only(top: 8),
+          child: ListTile(
+            leading: const Icon(Icons.do_not_disturb_on_outlined),
+            title: const Text('Senders you replied STOP to'),
+            subtitle: Text(
+              ignored == 0
+                  ? 'See when each STOP was sent'
+                  : 'See which ones ignored it, and what they sent',
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => StopRepliesScreen(api: api),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _StopBar extends StatelessWidget {
+  const _StopBar({required this.month, required this.top});
+
+  final MonthStops month;
+  final int top;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final small = theme.textTheme.labelSmall;
+    return SizedBox(
+      width: 40,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [
+          if (month.violators > 0)
+            Text(
+              '${month.violators}',
+              style: small?.copyWith(
+                color: theme.colorScheme.error,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          Text('${month.stops}', style: small),
+          const SizedBox(height: 2),
+          Container(
+            width: 18,
+            height: 72 * month.stops / top,
+            decoration: BoxDecoration(
+              color: theme.colorScheme.primary,
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(4),
+              ),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '${_monthNames[month.month - 1].substring(0, 3)}\n${month.year % 100}',
+            style: small,
+            textAlign: TextAlign.center,
+          ),
+        ],
+      ),
+    );
+  }
 }

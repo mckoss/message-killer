@@ -57,9 +57,12 @@ object SmsInbox {
     fun threadsYouReplied(context: Context): Set<Long> {
         val threads = HashSet<Long>()
         context.contentResolver.query(
-            Telephony.Sms.CONTENT_URI, arrayOf(Telephony.Sms.THREAD_ID),
+            Telephony.Sms.CONTENT_URI, arrayOf(Telephony.Sms.THREAD_ID, Telephony.Sms.BODY),
             "${Telephony.Sms.TYPE} IN (2, 4, 5, 6)", null, null, // sent, outbox, failed, queued
-        )?.use { c -> while (c.moveToNext()) threads += c.getLong(0) }
+        )?.use { c ->
+            // A bare "STOP" sent to a mass texter isn't a conversation.
+            while (c.moveToNext()) if (!Classifier.isOptOutKeyword(c.getString(1) ?: "")) threads += c.getLong(0)
+        }
         context.contentResolver.query(
             Telephony.Mms.CONTENT_URI, arrayOf(Telephony.Mms.THREAD_ID),
             "${Telephony.Mms.MESSAGE_BOX} IN (2, 4)", null, null, // sent, outbox
