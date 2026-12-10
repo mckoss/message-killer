@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../format.dart';
 import '../native_api.dart';
+import 'insets.dart';
 import 'loading_view.dart';
 
 /// View, add, and remove senders that are never filtered.
@@ -64,7 +65,8 @@ class _AllowedSendersScreenState extends State<AllowedSendersScreen> {
       body: senders == null
           ? const LoadingView('Loading allowed senders…')
           : ListView(
-              padding: const EdgeInsets.only(bottom: 88),
+              // Room for the Add button above the navigation bar.
+              padding: pagePadding(context, all: 0, extraBottom: 88),
               children: [
                 ListTile(
                   leading: Icon(

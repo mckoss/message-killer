@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../format.dart';
 import '../native_api.dart';
+import 'insets.dart';
 import 'loading_view.dart';
 import 'stop_replies_screen.dart';
 
@@ -97,7 +98,7 @@ class _StatsScreenState extends State<StatsScreen> {
     final busiest = months.reduce((a, b) => b.total > a.total ? b : a);
     final selected = _selected == null ? null : months[_selected!];
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: pagePadding(context),
       children: [
         Text('$total spam texts', style: theme.textTheme.titleLarge),
         const SizedBox(height: 4),

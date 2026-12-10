@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../format.dart';
 import '../native_api.dart';
 import 'cleanup_flow.dart';
+import 'insets.dart';
 import 'loading_view.dart';
 import 'prune_screen.dart';
 import 'restore_screen.dart';
@@ -102,7 +103,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           : RefreshIndicator(
               onRefresh: _refresh,
               child: ListView(
-                padding: const EdgeInsets.all(16),
+                padding: pagePadding(context),
                 children: [
                   if (status.isDefaultSmsApp) _stillDefaultCard(status),
                   if (_restorable > 0) _restoreCard(),

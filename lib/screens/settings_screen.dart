@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../native_api.dart';
+import 'insets.dart';
 import 'loading_view.dart';
 import 'allowed_senders_screen.dart';
 import 'cleanup_flow.dart';
@@ -60,7 +61,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       body: settings == null
           ? const LoadingView('Loading settings…')
           : ListView(
-              padding: const EdgeInsets.all(16),
+              padding: pagePadding(context),
               children: [
                 Text('What to filter', style: theme.textTheme.titleMedium),
                 const SizedBox(height: 4),

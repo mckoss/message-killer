@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../format.dart';
 import '../native_api.dart';
+import 'insets.dart';
 import 'loading_view.dart';
 
 /// Senders you replied STOP to, with the ones that kept texting first.
@@ -201,7 +202,7 @@ class _StopEvidenceScreenState extends State<StopEvidenceScreen> {
       body: texts == null
           ? const LoadingView('Loading the record…')
           : ListView(
-              padding: const EdgeInsets.all(16),
+              padding: pagePadding(context),
               children: [
                 _Step(
                   number: 1,

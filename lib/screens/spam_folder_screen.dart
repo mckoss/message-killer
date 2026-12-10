@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../format.dart';
 import '../native_api.dart';
+import 'insets.dart';
 import 'loading_view.dart';
 import 'allow_sender.dart';
 import 'cleanup_flow.dart';
@@ -216,7 +217,7 @@ class SpamEntryScreen extends StatelessWidget {
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: pagePadding(context),
         children: [
           Text(
             formatFullDate(entry.messageTime),

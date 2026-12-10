@@ -872,4 +872,26 @@ void main() {
     await tester.tap(find.text('FCC consumer complaint'));
     expect(api.calls, contains('openUrl https://consumercomplaints.fcc.gov'));
   });
+
+  testWidgets('pages leave room for the system navigation bar', (tester) async {
+    tester.view.padding = const FakeViewPadding(bottom: 144); // 48dp at 3x
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    final api = FakeNativeApi()
+      ..monthRows = [
+        {'month': '2026-11', 'category': 'political', 'count': 4},
+      ];
+    await tester.pumpWidget(MessageKillerApp(api: api));
+    await tester.pumpAndSettle();
+
+    double bottomPadding() =>
+        (tester.widget<ListView>(find.byType(ListView).last).padding!
+                as EdgeInsets)
+            .bottom;
+    expect(bottomPadding(), 16 + 48); // home
+
+    await tester.tap(find.byTooltip('Spam over time'));
+    await tester.pumpAndSettle();
+    expect(bottomPadding(), 16 + 48);
+  });
 }
